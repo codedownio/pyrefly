@@ -863,14 +863,18 @@ impl Workspaces {
             Some(scope_uri) => {
                 if let Ok(workspace_path) = scope_uri.to_file_path()
                     && let Some(workspace) = workspaces.get_mut(&workspace_path)
+                    && workspace.client_interpreter.as_ref() != Some(&interpreter)
                 {
                     *modified = true;
                     workspace.client_interpreter = Some(interpreter);
                 }
             }
             None => {
-                *modified = true;
-                self.default.write().client_interpreter = Some(interpreter);
+                let mut default = self.default.write();
+                if default.client_interpreter.as_ref() != Some(&interpreter) {
+                    *modified = true;
+                    default.client_interpreter = Some(interpreter);
+                }
             }
         }
     }
@@ -1696,6 +1700,39 @@ mod tests {
                 ServerMode::LanguageServer,
             );
             assert!(!modified);
+        }
+
+        /// Re-asserting the same `pythonPath` must not flag `modified`. Clients
+        /// answer every `workspace/configuration` request with it, so otherwise
+        /// each answer triggers a full recheck that cancels in-flight requests.
+        #[test]
+        fn same_python_path_does_not_flag_modified() {
+            let workspaces = Workspaces::new(Workspace::new(), &[]);
+            let mut modified = false;
+            workspaces.apply_client_configuration(
+                &mut modified,
+                &None,
+                json!({ "pythonPath": "/fake/python" }),
+                ServerMode::LanguageServer,
+            );
+            assert!(modified);
+
+            modified = false;
+            workspaces.apply_client_configuration(
+                &mut modified,
+                &None,
+                json!({ "pythonPath": "/fake/python" }),
+                ServerMode::LanguageServer,
+            );
+            assert!(!modified);
+
+            workspaces.apply_client_configuration(
+                &mut modified,
+                &None,
+                json!({ "pythonPath": "/other/python" }),
+                ServerMode::LanguageServer,
+            );
+            assert!(modified);
         }
     }
 
